@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Education MIS | Outreach</title>
+<style>
+body{margin:4% auto;padding:0 5%;max-width:1050px;background:#eef3f7;color:#16304b;font:16px system-ui}
+header,section,details{padding:22px;background:white;border-radius:16px;margin:14px 0;overflow:auto}
+header{background:#103054;color:white}small{letter-spacing:2px;color:#86eedc}
+input,select,button{font:inherit;border:1px solid #abc;padding:8px;border-radius:8px;margin:6px}
+button{background:#006956;color:white;cursor:pointer}
+table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap}
+td,th{padding:12px;border-bottom:1px solid #dee7ed}
+th{color:#007363;background:#edf9f6}
+textarea{width:98%;height:140px}strong{color:#006956}h2{font-size:18px}
+@media print{details,button{display:none}}
+</style>
+<header><small>EDUCATION MIS / OUTREACH</small><h1>Seven-day visit planner</h1>
+<label>Start <input type="date" id="start"></label>
+<label>District <select id="district"></select></label>
+<label>Executive <select id="owner"></select></label>
+<button onclick="window.print()">Print report</button></header>
+<details><summary>Replace sample data · paste JSON</summary>
+<p>One row per institution. Use ISO dates for due. Changes last until reload.</p>
+<textarea aria-label="Institution records" id="data"></textarea>
+<button id="apply">Load records</button><span role="alert" id="error"></span></details>
+<section><strong id="stats" aria-live="polite"></strong><div id="team"></div></section>
+<section><h2>Visit queue · up to 3 per executive per day</h2>
+<p>Overdue first, then earliest due date. Sundays excluded. A ≥ 10 prior admissions, B ≥ 5, C below 5.</p>
+<div id="queue"></div></section>
+<script id="logic">
+function dateAt(start, offset=0){
+  const d=new Date(start+'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate()+offset)
+  return d.toISOString().slice(0,10)
+}
+function validate(rows){
+  if(!Array.isArray(rows)) throw Error('Expected a JSON array')
+  const seen=new Set()
+  rows.forEach((r,i)=>{
+    const key=JSON.stringify([r.district,r.school])
+    if(seen.has(key)||![r.school,r.owner,r.district].every(v=>typeof v==='string'&&v.trim())
+      ||![r.prior,r.target,r.actual].every(n=>Number.isSafeInteger(n)&&n>=0)
+      ||!/^\d{4}-\d\d-\d\d$/.test(r.due)||dateAt(r.due)!==r.due)
+      throw Error('Duplicate or invalid record '+(i+1))
+    seen.add(key)
+  })
+  return rows
+}
+function grade(n){return n>=10?'A':n>=5?'B':'C'}
+function plan(rows,start){
+  const end=dateAt(start,6), slots=new Map()
+  return rows.filter(r=>r.due<=end).sort((a,b)=>a.due.localeCompare(b.due)||b.prior-a.prior)
+    .map(r=>{
+      let visit='Backlog'
+      for(let i=0;i<7;i++){
+        const day=dateAt(start,i), key=day+'|'+r.owner
+        if(day<r.due||new Date(day).getUTCDay()===0) continue
+        const used=slots.get(key)||0
+        if(used<3){slots.set(key,used+1);visit=day;break}
+      }
+      return [visit,r.school,r.district,r.owner,grade(r.prior),r.due,r.due<start?'Overdue':'Due']
+    })
+}
+function totals(rows){
+  const sum=k=>rows.reduce((s,r)=>s+r[k],0)
+  return [rows.length,sum('target'),sum('actual'),sum('target')?(100*sum('actual')/sum('target')).toFixed(1)+'%':'—']
+}
+</script>
+<script>
+const el=id=>document.getElementById(id)
+const now=new Date()
+const today=new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
+el('start').value=today
+let rows=Array.from({length:18},(_,i)=>({
+  school:'Demo Academy '+(i+1),district:i%2?'West':'East',owner:['Robin','Ari','Sam'][i%3],
+  prior:i%14,target:20,actual:(7*i)%21,due:dateAt(today,i%10-3)
+}))
+function table(id,headers,records){
+  const t=document.createElement('table')
+  ;[headers,...records].forEach((values,i)=>{
+    const row=t.insertRow()
+    for(const value of values){
+      const cell=document.createElement(i?'td':'th')
+      cell.textContent=value
+      row.append(cell)
+    }
+  })
+  el(id).replaceChildren(t)
+}
+function choices(id,list){
+  el(id).replaceChildren(new Option('All',''),...[...new Set(list)].sort().map(v=>new Option(v,v)))
+}
+function render(reset=false){
+  const start=el('start').value||today
+  const scoped=rows.filter(r=>!el('district').value||r.district===el('district').value)
+  if(reset) choices('owner',scoped.map(r=>r.owner))
+  const view=scoped.filter(r=>!el('owner').value||r.owner===el('owner').value)
+  const queue=plan(view,start)
+  el('stats').textContent=view.length+' institutions · '+queue.filter(v=>v[0]!=='Backlog').length+' planned · '+queue.filter(v=>v[6]==='Overdue').length+' overdue · '+queue.filter(v=>v[0]==='Backlog').length+' in backlog'
+  table('team',['Executive','Schools','Target','Admissions','Achieved'],
+    [...new Set(view.map(r=>r.owner))].map(o=>[o,...totals(view.filter(r=>r.owner===o))]).concat([['Total',...totals(view)]]))
+  table('queue',['Visit','School','District','Executive','Grade','Due','At start'],queue)
+}
+function load(){
+  choices('district',rows.map(r=>r.district))
+  render(true)
+}
+el('data').value=JSON.stringify(rows,null,2)
+el('apply').onclick=()=>{
+  try{rows=validate(JSON.parse(el('data').value));load();el('error').textContent=' Loaded'}
+  catch(e){el('error').textContent=e.message}
+}
+el('district').onchange=()=>render(true)
+el('owner').onchange=el('start').onchange=()=>render()
+load()
+</script></html>
