@@ -35,15 +35,19 @@ function dateAt(start, offset=0){
 function validate(rows){
   if(!Array.isArray(rows)) throw Error('Expected a JSON array')
   const seen=new Set()
-  rows.forEach((r,i)=>{
+  return rows.map((record,i)=>{
+    const r={...record}
+    for(const field of ['district','school','owner']){
+      if(typeof r[field]==='string') r[field]=r[field].trim()
+    }
     const key=JSON.stringify([r.district,r.school])
     if(seen.has(key)||![r.school,r.owner,r.district].every(v=>typeof v==='string'&&v.trim())
       ||![r.prior,r.target,r.actual].every(n=>Number.isSafeInteger(n)&&n>=0)
       ||!/^\d{4}-\d\d-\d\d$/.test(r.due)||dateAt(r.due)!==r.due)
       throw Error('Duplicate or invalid record '+(i+1))
     seen.add(key)
+    return r
   })
-  return rows
 }
 function grade(n){return n>=10?'A':n>=5?'B':'C'}
 function plan(rows,start){
